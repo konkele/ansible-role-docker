@@ -16,3 +16,10 @@
   ansible.builtin.import_tasks: service.yml
   tags:
     - docker_service
+
+- name: Configure Docker backup
+  become: true
+  ansible.builtin.import_tasks: backup.yml
+  when: docker_backup_enabled
+  tags:
+    - docker_backup

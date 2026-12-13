@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Docker Restic Backup
+
+[Timer]
+OnCalendar=*-*-* {{ '%02d' | format(docker_backup_schedule.hour | int) }}:{{ '%02d' | format(docker_backup_schedule.minute | int) }}:00
+Persistent=true
+RandomizedDelaySec={{ docker_backup_randomized_delay_sec }}
+
+[Install]
+WantedBy=timers.target

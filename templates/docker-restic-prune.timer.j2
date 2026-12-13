@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly Restic Repository Prune
+
+[Timer]
+OnCalendar={{ docker_backup_prune_schedule.weekday }} {{ '%02d' | format(docker_backup_prune_schedule.hour | int) }}:{{ '%02d' | format(docker_backup_prune_schedule.minute | int) }}:00
+Persistent=true
+RandomizedDelaySec={{ docker_backup_prune_randomized_delay_sec }}
+
+[Install]
+WantedBy=timers.target

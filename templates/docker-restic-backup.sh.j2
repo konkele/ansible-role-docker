@@ -1,0 +1,154 @@
+#!/bin/bash
+
+set -euo pipefail
+
+RESTIC_REPOSITORY="{{ docker_backup_repository }}"
+RESTIC_PASSWORD_FILE="/etc/restic-password"
+RESTIC_CACHE_DIR="/var/cache/restic"
+LOCK_FILE="/run/restic.lock"
+
+STOP_CONTAINERS="{{ docker_backup_stop_containers | lower }}"
+
+BACKUP_PATHS=(
+{% for path in docker_backup_paths %}
+  "{{ path }}"
+{% endfor %}
+)
+
+COMPOSE_FILES=()
+STOPPED_COMPOSE_FILES=()
+
+##############################################################################
+# Environment
+##############################################################################
+
+export RESTIC_REPOSITORY
+export RESTIC_PASSWORD_FILE
+export RESTIC_CACHE_DIR
+
+mkdir -p "${RESTIC_CACHE_DIR}"
+
+##############################################################################
+# Validation
+##############################################################################
+
+command -v restic >/dev/null 2>&1 || {
+  echo "ERROR: restic command not found"
+  exit 1
+}
+
+command -v docker >/dev/null 2>&1 || {
+  echo "ERROR: docker command not found"
+  exit 1
+}
+
+command -v flock >/dev/null 2>&1 || {
+  echo "ERROR: flock command not found"
+  exit 1
+}
+
+[ -f "${RESTIC_PASSWORD_FILE}" ] || {
+  echo "ERROR: Restic password file not found"
+  exit 1
+}
+
+for path in "${BACKUP_PATHS[@]}"; do
+  [ -e "${path}" ] || {
+    echo "ERROR: Backup path does not exist: ${path}"
+    exit 1
+  }
+done
+
+##############################################################################
+# Repository validation
+##############################################################################
+
+echo "Validating repository..."
+
+if ! restic snapshots >/dev/null; then
+  echo "ERROR: Repository validation failed"
+  exit 1
+fi
+
+##############################################################################
+# Discover compose files
+##############################################################################
+
+if [ "${STOP_CONTAINERS}" = "true" ]; then
+{% for path in docker_backup_paths %}
+  if [ -d "{{ path }}" ]; then
+    while IFS= read -r compose_file; do
+      COMPOSE_FILES+=("${compose_file}")
+    done < <(
+      find "{{ path }}" \
+        -type f \
+        \( -name docker-compose.yml -o -name docker-compose.yaml \) \
+        | sort -u
+    )
+  fi
+{% endfor %}
+fi
+
+##############################################################################
+# Cleanup Handler
+##############################################################################
+
+start_services() {
+  [ "${STOP_CONTAINERS}" = "true" ] || return
+  [ -n "${STOPPED_COMPOSE_FILES[*]:-}" ] || return
+
+  echo "Starting services..."
+
+  for compose_file in "${STOPPED_COMPOSE_FILES[@]}"; do
+    app_name=$(basename "$(dirname "${compose_file}")")
+
+    echo "Starting ${app_name}"
+
+    docker compose -f "${compose_file}" start || true
+  done
+}
+
+trap start_services EXIT
+
+##############################################################################
+# Stop Services
+##############################################################################
+
+if [ "${STOP_CONTAINERS}" = "true" ]; then
+  echo "Stopping services..."
+
+  for compose_file in "${COMPOSE_FILES[@]}"; do
+    app_name=$(basename "$(dirname "${compose_file}")")
+
+    echo "Stopping ${app_name}"
+
+    if docker compose -f "${compose_file}" stop --timeout {{ docker_backup_stop_timeout }}; then
+      STOPPED_COMPOSE_FILES+=("${compose_file}")
+    else
+      echo "ERROR: Failed stopping ${app_name}"
+      exit 1
+    fi
+  done
+fi
+
+##############################################################################
+# Backup
+##############################################################################
+
+echo "Running Restic backup..."
+
+flock -n "${LOCK_FILE}" \
+  restic backup "${BACKUP_PATHS[@]}"
+
+##############################################################################
+# Retention
+##############################################################################
+
+echo "Applying retention policy..."
+
+restic forget \
+  --keep-daily {{ docker_backup_keep_daily }} \
+  --keep-weekly {{ docker_backup_keep_weekly }} \
+  --keep-monthly {{ docker_backup_keep_monthly }}
+
+echo "Backup completed successfully"

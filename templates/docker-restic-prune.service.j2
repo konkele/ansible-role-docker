@@ -1,0 +1,13 @@
+[Unit]
+Description=Restic Repository Prune
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=19
+
+Environment=RESTIC_REPOSITORY={{ docker_backup_repository }}
+Environment=RESTIC_PASSWORD_FILE=/etc/restic-password
+
+ExecStart=/usr/bin/flock -n /run/restic.lock /usr/bin/restic forget --keep-daily {{ docker_backup_keep_daily }} --keep-weekly {{ docker_backup_keep_weekly }} --keep-monthly {{ docker_backup_keep_monthly }} --prune

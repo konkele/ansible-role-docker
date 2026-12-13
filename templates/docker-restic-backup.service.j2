@@ -1,0 +1,16 @@
+[Unit]
+Description=Docker Restic Backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+
+ExecStart=/usr/local/bin/docker-restic-backup.sh
+
+PrivateTmp=yes
+ProtectSystem=full
+NoNewPrivileges=yes
+
+ReadWritePaths={{ docker_backup_repository }} /var/cache/restic {% for path in docker_backup_paths %}{{ path }} {% endfor %}

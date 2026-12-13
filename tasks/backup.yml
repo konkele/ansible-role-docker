@@ -1,0 +1,109 @@
+---
+- name: Validate backup configuration
+  ansible.builtin.assert:
+    that:
+      - docker_backup_repository | length > 0
+      - docker_backup_paths | length > 0
+      - docker_backup_password | length > 0
+    fail_msg: Invalid docker backup configuration
+
+- name: Ensure backup repository base directory exists
+  ansible.builtin.file:
+    path: "{{ docker_backup_repository_base }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure restic repository directory exists
+  ansible.builtin.file:
+    path: "{{ docker_backup_repository }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure restic cache directory exists
+  ansible.builtin.file:
+    path: /var/cache/restic
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install restic password file
+  ansible.builtin.copy:
+    dest: /etc/restic-password
+    content: "{{ docker_backup_password }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Check for restic repository config
+  ansible.builtin.stat:
+    path: "{{ docker_backup_repository }}/config"
+  register: restic_repo_config
+
+- name: Initialize restic repository
+  ansible.builtin.command:
+    cmd: >
+      restic
+      --repo {{ docker_backup_repository }}
+      --password-file /etc/restic-password
+      init
+    creates: "{{ docker_backup_repository }}/config"
+  when: not restic_repo_config.stat.exists
+
+- name: Install backup script
+  ansible.builtin.template:
+    src: docker-restic-backup.sh.j2
+    dest: /usr/local/bin/docker-restic-backup.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install backup service
+  ansible.builtin.template:
+    src: docker-restic-backup.service.j2
+    dest: /etc/systemd/system/docker-restic-backup.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install backup timer
+  ansible.builtin.template:
+    src: docker-restic-backup.timer.j2
+    dest: /etc/systemd/system/docker-restic-backup.timer
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install prune service
+  ansible.builtin.template:
+    src: docker-restic-prune.service.j2
+    dest: /etc/systemd/system/docker-restic-prune.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install prune timer
+  ansible.builtin.template:
+    src: docker-restic-prune.timer.j2
+    dest: /etc/systemd/system/docker-restic-prune.timer
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable backup timer
+  ansible.builtin.systemd:
+    name: docker-restic-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Enable prune timer
+  ansible.builtin.systemd:
+    name: docker-restic-prune.timer
+    enabled: true
+    state: started
+    daemon_reload: true
